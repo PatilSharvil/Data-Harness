@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dataharness"
+version = "0.1.0"
+description = "A checked data-analysis agent with evidence, repair and tracing."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1",
+    "langchain-core>=1.0",
+    "langchain-openai>=1.0",
+    "langgraph>=1.0",
+    "matplotlib>=3.9",
+    "pandas>=2.2",
+    "python-dotenv>=1.0",
+    "scipy>=1.14",
+    "streamlit>=1.40",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3"]
+e2e = ["playwright>=1.60"]
+
+[project.scripts]
+dataharness = "dataharness.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dataharness*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

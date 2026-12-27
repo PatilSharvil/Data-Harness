@@ -1,0 +1,13 @@
+# Local secrets and generated state
+.env
+.venv/
+runs/
+benchmark_runs/
+dashboard_uploads/
+dashboard_screenshots/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
