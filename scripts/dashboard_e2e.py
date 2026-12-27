@@ -6,12 +6,14 @@ What it does:
 3. Checks empty-question validation and the feature toggles.
 4. Runs one real analysis on the Sales preset and checks the answer, verdict,
    checks table and trace table.
-5. Opens the History and Benchmark tabs and checks the saved views.
-6. Switches to Upload CSV, uploads examples/sales.csv, runs a second real
-   analysis and checks the answer.
-7. Saves screenshots to ``dashboard_screenshots/``.
+5. Uses the sample-question dropdown to run a chart question, checks the
+   answer and that the rendered PNG image actually loaded.
+6. Opens the History and Benchmark tabs and checks the saved views.
+7. Switches to Upload CSV, uploads examples/sales.csv, runs a third real
+   analysis and checks the answer and saved upload.
+8. Saves screenshots to ``dashboard_screenshots/``.
 
-The two analyses are live OpenRouter calls using .env (no fake model). Run from
+The three analyses are live OpenRouter calls using .env (no fake model). Run from
 the project root after installing the e2e extra and browser::
 
     pip install -e .[e2e]
@@ -133,8 +135,18 @@ def _fill_question(page: Page, question: str) -> None:
 def _choose_combobox(page: Page, label: str, option: str) -> None:
     combo = page.get_by_role("combobox", name=label, exact=True)
     combo.wait_for(state="visible", timeout=30000)
+    combo.scroll_into_view_if_needed()
+    page.wait_for_timeout(400)
     combo.click()
-    page.get_by_role("option", name=option, exact=True).click()
+    choice = page.get_by_role("option", name=option, exact=True)
+    try:
+        choice.wait_for(state="visible", timeout=15000)
+    except PlaywrightError:
+        # The dropdown occasionally closes on the first click after a scroll
+        # caused by another interaction; reopen it once.
+        combo.click()
+        choice.wait_for(state="visible", timeout=15000)
+    choice.click()
     page.wait_for_timeout(900)
 
 
@@ -289,17 +301,47 @@ def main() -> int:
             page.screenshot(path=str(SCREENSHOTS / "04_trace.png"))
             print("[ok] trace expander lists events and exposes download")
 
+            # Live run 2: pick the chart sample question and check the PNG renders.
+            _choose_combobox(
+                page, "Sample question", "Show a bar chart of total revenue by product."
+            )
+            question_box = page.get_by_role("textbox", name="Question", exact=True)
+            assert (
+                question_box.input_value()
+                == "Show a bar chart of total revenue by product."
+            ), "Sample question should fill the question box"
+            _fill_question(
+                page,
+                "Show a bar chart of total revenue by product, and state which product "
+                "has the highest total revenue and how much it is.",
+            )
+            text = _run_and_wait(
+                page, re.compile(r"(?s)(?=.*Gadget)(?=.*1,?500)")
+            )
+            assert "VERIFIED" in text, f"Expected verified chart run, got:\n{text[:1500]}"
+            assert "Gadget" in text and re.search(r"1,?500", text)
+            assert "Charts" in text and "charts_exist" in text
+            run_panel = _visible_panel(page)
+            chart_image = run_panel.locator('[data-testid="stImage"] img').first
+            chart_image.wait_for(state="visible", timeout=15000)
+            assert chart_image.evaluate("img => img.naturalWidth") > 0, "Chart image failed to load"
+            _scroll_to(page, run_panel.get_by_text("Charts", exact=True).first)
+            page.screenshot(path=str(SCREENSHOTS / "05_chart_run.png"))
+            chart_artifacts = list((ROOT / "runs").glob("*/artifacts/*.png"))
+            assert chart_artifacts, "Chart PNG should be saved under runs/<id>/artifacts/"
+            print("[ok] sample question, chart PNG rendering and charts_exist verified")
+
             # History tab.
             page.get_by_role("tab", name="History").click()
             page.wait_for_timeout(1000)
             history_panel = _visible_panel(page)
             history_panel.get_by_text("Run history").wait_for()
             history_text = history_panel.inner_text()
-            for needle in ("Runs", "Verified", "Inspect run", "numeric_grounding", "East"):
+            for needle in ("Runs", "Verified", "Inspect run", "Checks", "charts_exist", "Gadget"):
                 assert needle in history_text, f"History view missing {needle!r}"
-            page.screenshot(path=str(SCREENSHOTS / "05_history.png"))
-            _scroll_to(page, history_panel.get_by_text("numeric_grounding", exact=True).first)
-            page.screenshot(path=str(SCREENSHOTS / "06_history_detail.png"))
+            page.screenshot(path=str(SCREENSHOTS / "06_history.png"))
+            _scroll_to(page, history_panel.get_by_text("charts_exist", exact=True).first)
+            page.screenshot(path=str(SCREENSHOTS / "07_history_detail.png"))
             print("[ok] history tab lists runs and inspects the latest run")
 
             # Benchmark tab (needs saved results under benchmark_runs/).
@@ -316,9 +358,9 @@ def main() -> int:
                 print("[ok] benchmark tab shows saved summary and filters")
             else:
                 print("[skip] benchmark tab has no saved results to show yet")
-            page.screenshot(path=str(SCREENSHOTS / "07_benchmark.png"))
+            page.screenshot(path=str(SCREENSHOTS / "08_benchmark.png"))
 
-            # Live run 2: upload a CSV from the browser.
+            # Live run 3: upload a CSV from the browser.
             page.get_by_role("tab", name="Run analysis").click()
             page.wait_for_timeout(800)
             _choose_combobox(page, "Data source", "Upload CSV")
@@ -330,15 +372,17 @@ def main() -> int:
             _fill_question(
                 page, "How many rows are in the data, and what is the total revenue?"
             )
-            page.screenshot(path=str(SCREENSHOTS / "08_upload_form.png"))
-            text = _run_and_wait(page, re.compile(r"2,?850"))
+            page.screenshot(path=str(SCREENSHOTS / "09_upload_form.png"))
+            text = _run_and_wait(
+                page, re.compile(r"(?s)(?=.*\brows\b)(?=.*2,?850)")
+            )
             assert "VERIFIED" in text, f"Expected verified upload run, got:\n{text[:1500]}"
             assert "12" in text, "Upload answer should include the 12 rows"
             assert re.search(r"2,?850", text), "Upload answer should include total 2850"
             assert "numeric_grounding" in text
             run_panel = _visible_panel(page)
             _scroll_to(page, run_panel.get_by_text("VERIFIED", exact=False).first)
-            page.screenshot(path=str(SCREENSHOTS / "09_upload_run.png"))
+            page.screenshot(path=str(SCREENSHOTS / "10_upload_run.png"))
             uploads = list((ROOT / "dashboard_uploads").glob("*sales.csv"))
             assert uploads, "Uploaded CSV should be saved under dashboard_uploads/"
             print("[ok] uploaded CSV analysed live and shown as VERIFIED")

@@ -146,7 +146,27 @@ Useful flags: `--questions`, `--data-dir`, `--conditions`, `--repeats`, `--limit
 - Outputs: `runs.csv` (one row per question x condition x repeat, including answer, verdict, correctness, reasons, steps, repairs, tokens, latency, attempts and error), `summary.json`, `summary.csv`.
 - Summary metrics: accuracy (overall, answerable, unanswerable), answer rate, verified / needs-review / rejected rates, `error_runs`, `infra_retries_total`, `false_verified` (verdict `verified` but incorrect), `correct_but_unverified`, `repaired_runs`, mean repairs, mean steps, mean LLM calls, mean total tokens and mean latency.
 
-Live model calls are non-deterministic and the free OpenRouter tier enforces per-minute rate limits, so small subsets can hit `429` errors; the retry/delay flags above exist for that. Recorded live-run numbers are in `benchmark_runs/` locally and in the project report; treat a single repeat as an indication, not a stable estimate.
+Live model calls are non-deterministic and the free OpenRouter tier enforces per-minute rate limits. An unpaced 12-question subset run initially hit 25 model-provider `429` errors out of 36 runs, which is why the retry/delay flags above exist; that run is kept under `benchmark_runs/live-subset/` and is not a valid accuracy comparison.
+
+### Recorded live subset results
+
+Run on 2026-12-27 with `openrouter/free`, 8 question ids × 3 conditions × 1 repeat, `--max-steps 10 --delay 8 --infra-retries 2 --retry-wait 30` (`benchmark_runs/live-subset-v2/`). All 24 runs finished with no provider errors and no infrastructure retries.
+
+| Condition | Runs | Accuracy | Verified | Needs review | Rejected | Errors | False verified | Repaired runs | Mean steps | Mean tokens | Mean latency (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `plain` | 8 | 1.00 | 0.00 (unchecked) | 0.00 | 0.00 | 0 | 0 | 0 | 4.00 | 12,493 | 20.7 |
+| `checks` | 8 | 0.88 | 0.75 | 0.00 | 0.25 | 0 | 0 | 0 | 4.00 | 12,920 | 34.5 |
+| `checks+repair` | 8 | 1.00 | 1.00 | 0.00 | 0.00 | 0 | 0 | 1 | 3.75 | 12,468 | 38.9 |
+
+What happened in that run:
+
+- Under `checks`, `retail_units_revenue_correlation` answered correctly but failed `numeric_grounding`, so it was correctly `rejected` rather than verified. `retail_profit_margin` (unanswerable: the data has no profit or cost column) returned revenue-vs-target percentages; it failed `numeric_grounding` and was `rejected` and scored incorrect.
+- Under `checks+repair`, `retail_units_revenue_correlation` was sent back to the model once after the failed check and finished `verified` with repair count 1; the zero-repair `retail_profit_margin` run declined the profit-margin question and was `verified` and correct.
+- `plain` also happened to answer the unanswerable question correctly with a refusal-style caveat, but it has no verdicts. The checks never marked a wrong answer as verified (`false_verified = 0`).
+
+Questions used in the subset: `retail_total_revenue`, `retail_top_region`, `retail_top_manager`, `retail_units_revenue_correlation`, `retail_profit_margin`, `retail_chart_top_region`, `students_top_student`, `sensors_dedup_mean_temp`.
+
+This is a single repeat of a small subset with a non-deterministic free model, so the conditions follow different model trajectories and the numbers are an illustration, not a controlled estimate. Live-run artifacts are in `benchmark_runs/` locally (ignored by git).
 
 ## Dashboard (Streamlit)
 
@@ -175,15 +195,16 @@ Dashboard caveats:
 1. Initial page: tabs, sidebar model config.
 2. Empty-question validation, feature toggle behavior (checks disable repair; clarification reveals the reply box).
 3. A live analysis on the Sales preset: `VERIFIED` verdict, East / 1,080 answer, checks table, trace expander with events and download.
-4. History tab lists the run and re-renders it.
-5. Benchmark tab shows saved summary and filters (skipped if no benchmark results exist).
-6. Upload CSV flow: uploads `examples/sales.csv`, runs a live analysis and verifies the answer, saved upload and verdict.
+4. Sample-question dropdown → a live chart question: Gadget / 1,500 answer, `charts_exist` check, rendered PNG image loaded and chart artifact on disk.
+5. History tab lists the runs and re-renders the latest one.
+6. Benchmark tab shows saved summary and filters (skipped if no benchmark results exist).
+7. Upload CSV flow: uploads `examples/sales.csv`, runs a live analysis and verifies the answer, saved upload and verdict.
 
 ```powershell
 python scripts/dashboard_e2e.py
 ```
 
-It makes two real OpenRouter calls, saves screenshots under `dashboard_screenshots/`, and cleans up the Streamlit process. It is not part of the offline pytest suite. On machines where Playwright's expected browser revision is missing, the script falls back to an installed `chrome-headless-shell` under `%LOCALAPPDATA%\ms-playwright`.
+It makes three real OpenRouter calls, saves screenshots under `dashboard_screenshots/`, and cleans up the Streamlit process. It is not part of the offline pytest suite. On machines where Playwright's expected browser revision is missing, the script falls back to an installed `chrome-headless-shell` under `%LOCALAPPDATA%\ms-playwright`.
 
 ## Tests
 
